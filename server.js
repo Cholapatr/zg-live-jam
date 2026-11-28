@@ -8,6 +8,7 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const { Server } = require('socket.io');
+const compression = require('compression');
 
 // Minimal built-in .env loader (no dotenv dependency, keeps npm install fast).
 // Only fills in variables that aren't already set in the real environment,
@@ -493,14 +494,73 @@ function decodeIdTokenClaims(idToken) {
 
 // ---------- App setup ----------
 const app = express();
-app.use(express.json());
+app.disable('x-powered-by');       // don't advertise the framework
+app.set('trust proxy', 1);         // Azure App Service sits in front: use the real client IP (rate limits)
+app.use(compression());
+
+// ---- Security headers (CSP is intentionally NOT enforced yet: pages use inline scripts/styles and
+// embed YouTube / Facebook / dochord frames; only clickjacking protection is set via frame-ancestors). ----
+app.use((req, res, next) => {
+  res.set({
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
+    'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+    'Content-Security-Policy': "frame-ancestors 'self'",
+    'X-Frame-Options': 'SAMEORIGIN',
+  });
+  if (req.protocol === 'https' || req.headers['x-forwarded-proto'] === 'https') {
+    res.set('Strict-Transport-Security', 'max-age=31536000');
+  }
+  next();
+});
+app.use(express.json({ limit: '200kb' }));
+
+// ---- Tiny in-memory rate limiter (per client IP) ----
+function makeLimiter({ windowMs, max }) {
+  const hits = new Map(); // ip -> { n, reset }
+  setInterval(() => { const now = Date.now(); for (const [k, v] of hits) if (v.reset <= now) hits.delete(k); }, 60 * 1000).unref();
+  return {
+    // returns true when this attempt is over the limit
+    tooMany(req) {
+      const now = Date.now(); const ip = req.ip || 'unknown';
+      let e = hits.get(ip);
+      if (!e || e.reset <= now) { e = { n: 0, reset: now + windowMs }; hits.set(ip, e); }
+      return e.n >= max;
+    },
+    fail(req) { const ip = req.ip || 'unknown'; const e = hits.get(ip); if (e) e.n++; else hits.set(ip, { n: 1, reset: Date.now() + windowMs }); },
+  };
+}
+const pinLimiter = makeLimiter({ windowMs: 15 * 60 * 1000, max: 10 });     // wrong-PIN attempts
+const lookupLimiter = makeLimiter({ windowMs: 60 * 1000, max: 120 });      // /api/chord-lookup (office Wi-Fi shares one IP)
+// Only allow same-site relative paths in redirects ("//evil.com" and "/\\evil.com" are NOT local).
+function safeLocalPath(v, fallback) {
+  return typeof v === 'string' && /^\/(?![\/\\])/.test(v) && !/[\r\n]/.test(v) ? v : fallback;
+}
+function pinEquals(a, b) {
+  const x = Buffer.from(String(a || '')), y = Buffer.from(String(b || ''));
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+}
+
+// /.well-known/security.txt — served only when SECURITY_CONTACT is set (never invents a contact).
+const SECURITY_TXT_EXPIRES = new Date(Date.now() + 365 * 24 * 3600 * 1000).toISOString();
+app.get('/.well-known/security.txt', (req, res) => {
+  const c = String(process.env.SECURITY_CONTACT || '').trim();
+  if (!c) return res.status(404).type('text/plain').send('Not found');
+  res.type('text/plain').send(`Contact: ${c.includes(':') ? c : 'mailto:' + c}\nExpires: ${SECURITY_TXT_EXPIRES}\nPreferred-Languages: th, en\n`);
+});
 // Bare "/" (e.g. what the QR code links to) is the cover page where people
 // pick Any Event / ZyGen Event. Must be registered BEFORE express.static,
 // otherwise static would serve index.html (the Request List) for "/" first.
 app.get('/', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'home.html'));
 });
-app.use(express.static(path.join(__dirname, 'public')));
+app.use(express.static(path.join(__dirname, 'public'), {
+  setHeaders(res, filePath) {
+    // Images/icons: cache for a day. HTML/JS/CSS: always revalidate (ETag) so a new deploy shows up at once.
+    if (/[\\/]assets[\\/]/.test(filePath)) res.setHeader('Cache-Control', 'public, max-age=86400');
+    else res.setHeader('Cache-Control', 'no-cache');
+  },
+}));
 
 const server = http.createServer(app);
 const io = new Server(server);
@@ -734,7 +794,7 @@ app.post('/api/spotify/attach', requireSpotifyGen, (req, res) => {
 // would match "logout" as a provider name and this route would never run.
 app.get('/auth/logout', (req, res) => {
   clearCookie(req, res, SESSION_COOKIE);
-  const from = typeof req.query.from === 'string' && req.query.from.startsWith('/') ? req.query.from : '/index.html';
+  const from = safeLocalPath(req.query.from, '/index.html');
   res.redirect(from);
 });
 
@@ -745,7 +805,7 @@ app.get('/auth/:provider', (req, res) => {
   }
   const state = crypto.randomBytes(16).toString('hex');
   const redirectUri = `${APP_BASE_URL}/auth/${req.params.provider}/callback`;
-  const from = typeof req.query.from === 'string' && req.query.from.startsWith('/') ? req.query.from : '/favorites.html';
+  const from = safeLocalPath(req.query.from, '/favorites.html');
   const stateToken = signToken({ state, from, exp: Date.now() + 10 * 60 * 1000 });
   setCookie(req, res, OAUTH_STATE_COOKIE, stateToken, 600);
   const params = new URLSearchParams({
@@ -1452,6 +1512,8 @@ app.get('/api/state', (req, res) => {
 // Look up a pasted dochord.com song link server-side: confirms it's real and
 // returns the official title/artist straight from dochord's own page metadata.
 app.post('/api/chord-lookup', async (req, res) => {
+  if (lookupLimiter.tooMany(req)) return res.status(429).json({ error: 'ตรวจสอบบ่อยเกินไป กรุณารอสักครู่' });
+  lookupLimiter.fail(req); // every call counts (it makes an outbound request to dochord)
   const { url, chordId } = req.body || {};
   const input = (url && String(url).trim()) || (chordId && String(chordId).trim());
   if (!input) {
@@ -1801,7 +1863,9 @@ function checkPin(req, res, next) {
   if (requestScope(req) === 'zygen') return res.status(403).json(NO_DJ_ADMIN);
   // Any Event: the old PIN still works.
   const pin = (req.body && req.body.pin) || req.query.pin || req.headers['x-admin-pin'];
-  if (ALLOW_ADMIN_PIN && pin === ADMIN_PIN) return next();
+  if (pinLimiter.tooMany(req)) return res.status(429).json({ error: 'ใส่ PIN ผิดหลายครั้งเกินไป กรุณารอ 15 นาทีแล้วลองใหม่' });
+  if (ALLOW_ADMIN_PIN && pinEquals(pin, ADMIN_PIN)) return next();
+  pinLimiter.fail(req);
   return res.status(401).json({ error: 'PIN ไม่ถูกต้อง' });
 }
 
@@ -1809,7 +1873,8 @@ app.post('/api/admin/login', (req, res) => {
   if (reqRoles(req).djadmin) return res.json({ ok: true, viaRole: true });
   if (requestScope(req) === 'zygen') return res.status(403).json(NO_DJ_ADMIN);
   const { pin } = req.body || {};
-  if (!ALLOW_ADMIN_PIN || pin !== ADMIN_PIN) return res.status(401).json({ error: 'PIN ไม่ถูกต้อง' });
+  if (pinLimiter.tooMany(req)) return res.status(429).json({ error: 'ใส่ PIN ผิดหลายครั้งเกินไป กรุณารอ 15 นาทีแล้วลองใหม่' });
+  if (!ALLOW_ADMIN_PIN || !pinEquals(pin, ADMIN_PIN)) { pinLimiter.fail(req); return res.status(401).json({ error: 'PIN ไม่ถูกต้อง' }); }
   res.json({ ok: true });
 });
 
@@ -2544,7 +2609,20 @@ app.post('/api/admin/employees/sync', requireDjAdminRole, async (req, res) => {
 });
 
 migratePlaylists();
+
+// Last-resort handlers: never leak stack traces to the browser.
+app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
+  if (err && (err.type === 'entity.parse.failed' || err.type === 'entity.too.large')) {
+    return res.status(err.status || 400).json({ error: 'ข้อมูลที่ส่งมาไม่ถูกต้อง' });
+  }
+  console.error('Unhandled error:', err && err.message);
+  if (res.headersSent) return next(err);
+  res.status(500).json({ error: 'เกิดข้อผิดพลาดภายในระบบ' });
+});
+
 server.listen(PORT, () => {
   console.log(`ZG Live Jam server running on port ${PORT}`);
-  console.log(`Admin PIN: ${ADMIN_PIN}`);
+  // Never print secrets. Warn loudly when insecure defaults are in use.
+  if (!process.env.ADMIN_PIN) console.warn('WARNING: ADMIN_PIN is not set — the built-in default PIN is in use. Set ADMIN_PIN (or ALLOW_ADMIN_PIN=0).');
+  if (!process.env.SESSION_SECRET) console.warn('WARNING: SESSION_SECRET is not set — login cookies are signed with a guessable default. Set a long random SESSION_SECRET.');
 });
