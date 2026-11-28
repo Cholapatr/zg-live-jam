@@ -25,7 +25,7 @@ npm install
 npm start
 ```
 
-เปิดเบราว์เซอร์ไปที่ `http://localhost:3000` — PIN แอดมินตั้งต้นคือ `1999` (เปลี่ยนได้ด้วย environment variable `ADMIN_PIN`)
+เปิดเบราว์เซอร์ไปที่ `http://localhost:3000` — ต้องตั้ง environment variable `ADMIN_PIN` และ `SESSION_SECRET` (สุ่มยาวๆ) ก่อนใช้งานจริง ห้ามใช้ค่าเริ่มต้น (ดู SECURITY-CHECKLIST.md)
 
 ## Deploy ให้ใช้งานได้จริงในวันงาน (ออนไลน์ผ่านเน็ตมือถือได้ ไม่ต้องพึ่ง WiFi รีสอร์ต)
 
@@ -45,7 +45,7 @@ npm start
    - **Build Command**: `npm install`
    - **Start Command**: `npm start`
    - **Instance Type**: Free
-   - เพิ่ม **Environment Variable**: `ADMIN_PIN` = ใส่รหัส 4-6 หลักที่ต้องการ (ค่าเริ่มต้นถ้าไม่ตั้งคือ `1999`)
+   - เพิ่ม **Environment Variable**: `ADMIN_PIN` = ใส่รหัส 4-6 หลักที่ต้องการ (ห้ามปล่อยเป็นค่าเริ่มต้น)
    - ถ้าจะเปิดระบบ login/⭐ Favourite List ด้วย เพิ่มตัวแปรตาม [`LOGIN-SETUP.md`](./LOGIN-SETUP.md) (อย่างน้อยต้องมี `APP_BASE_URL` เป็นลิงก์ของ service นี้ และ `SESSION_SECRET`)
 
 5. กด **Create Web Service** รอ 2-3 นาที จะได้ลิงก์ เช่น `https://zg-live-jam.onrender.com`

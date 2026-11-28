@@ -52,7 +52,7 @@ async function init() {
   }
 
   const from = qs('from');
-  if (from && from.startsWith('/')) {
+  if (from && /^\/(?![\/\\])/.test(from)) {
     document.getElementById('skip-link').href = from;
   }
 
@@ -60,7 +60,7 @@ async function init() {
     const res = await fetch('/api/me');
     const data = await res.json();
     if (data.loggedIn) {
-      location.href = from && from.startsWith('/') ? from : '/favorites.html';
+      location.href = from && /^\/(?![\/\\])/.test(from) ? from : '/favorites.html';
       return;
     }
     const providers = data.providers || [];

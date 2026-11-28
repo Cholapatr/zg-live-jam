@@ -1,0 +1,23 @@
+name: CI (pull request checks)
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.x'
+      - name: Install (lockfile only)
+        run: npm ci
+      - name: Syntax check
+        run: node --check server.js
+      - name: Dependency audit (runtime deps, fail on high/critical)
+        run: npm audit --omit=dev --audit-level=high

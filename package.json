@@ -7,10 +7,14 @@
     "start": "node server.js"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
   },
   "dependencies": {
+    "compression": "^1.8.2",
     "express": "^4.19.2",
     "socket.io": "^4.7.5"
+  },
+  "overrides": {
+    "qs": "^6.17.1"
   }
 }
