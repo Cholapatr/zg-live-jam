@@ -262,6 +262,7 @@ function renderEventHeader() {
   }
   if (navEl) navEl.style.display = name ? '' : 'none';
   applyEventModeNav();
+  setupNavDropdown(navEl, !!name);
   renderJoinName();
   applyHistoryUi();
   if (leaveEl) {
@@ -1125,4 +1126,44 @@ async function histAddFavouriteBulk(ids) {
   if (!(await histNeedLogin())) return;
   const d = await histPost('/api/songs/to-favourite-bulk', { songIds: ids });
   if (d) showToast('⭐ เพิ่มใน Favourite ' + d.added + ' เพลง' + (d.existed ? ' (มีอยู่แล้ว ' + d.existed + ')' : ''));
+}
+
+
+// ---- Wide screens (tablet / PC): the 4 header tabs become one dropdown in the info row, which saves a
+// whole row of the frozen header. The real #event-nav stays in the DOM (hidden by CSS) so every page's own
+// handlers keep working — choosing a menu item simply clicks the matching tab. ----
+function setupNavDropdown(navEl, joined) {
+  if (!navEl) return;
+  const row = document.querySelector('header.top .info-row');
+  if (!row) return;
+  let dd = document.getElementById('nav-dd');
+  if (!dd) {
+    dd = document.createElement('div');
+    dd.id = 'nav-dd'; dd.className = 'nav-dd';
+    dd.innerHTML = '<button type="button" class="nav-dd-btn" aria-haspopup="true"></button><div class="nav-dd-menu"></div>';
+    row.insertBefore(dd, row.firstChild);
+    const btn = dd.querySelector('.nav-dd-btn'), menu = dd.querySelector('.nav-dd-menu');
+    const links = () => [...navEl.querySelectorAll('a')].filter(a => a.style.display !== 'none' && !a.hidden);
+    const refresh = () => {
+      const ls = links();
+      const act = ls.find(a => a.classList.contains('active')) || ls[0];
+      btn.textContent = (act ? act.textContent.trim() : 'เมนู') + ' ▾';
+      menu.innerHTML = '';
+      ls.forEach(a => {
+        const it = document.createElement('button');
+        it.type = 'button'; it.className = 'nav-dd-item' + (a === act ? ' active' : '');
+        it.textContent = a.textContent.trim();
+        it.addEventListener('click', () => { menu.classList.remove('open'); if (a !== act || a.getAttribute('href') === 'musician.html') a.click(); });
+        menu.appendChild(it);
+      });
+    };
+    dd._refresh = refresh;
+    btn.addEventListener('click', (e) => { e.stopPropagation(); refresh(); menu.classList.toggle('open'); });
+    document.addEventListener('click', () => menu.classList.remove('open'));
+    // Counts / the Musician label change after load — keep the button text in sync.
+    new MutationObserver(() => { if (!menu.classList.contains('open')) refresh(); })
+      .observe(navEl, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'style'] });
+  }
+  dd.classList.toggle('on', !!joined);
+  dd._refresh();
 }
