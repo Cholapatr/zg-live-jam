@@ -1091,3 +1091,16 @@ input.played-sel { width: 22px; height: 22px; flex-shrink: 0; align-self: flex-s
 .sel-all-label { display: flex; align-items: center; gap: 10px; font-weight: 700; cursor: pointer; }
 .sel-all-label input { width: 22px; height: 22px; accent-color: #2f7df6; }
 .card.played-head { padding-top: 10px; padding-bottom: 10px; }
+
+/* Header tabs → dropdown on wide screens */
+.nav-dd { display: none; position: relative; flex-shrink: 0; }
+.nav-dd-btn { padding: 6px 12px; border-radius: 999px; font-size: 0.85rem; font-weight: 600; white-space: nowrap; }
+.nav-dd-menu { display: none; position: absolute; top: calc(100% + 6px); left: 0; z-index: 60; min-width: 220px; background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; padding: 6px; box-shadow: 0 10px 30px rgba(0,0,0,.45); }
+.nav-dd-menu.open { display: block; }
+.nav-dd-item { display: block; width: 100%; text-align: left; padding: 9px 12px; margin: 2px 0; border-radius: 8px; border: none; background: transparent; color: var(--text); font-size: 0.9rem; }
+.nav-dd-item:hover { background: rgba(255,255,255,.08); }
+.nav-dd-item.active { background: linear-gradient(135deg, var(--accent), #1de39b); color: #04231a; font-weight: 700; }
+@media (min-width: 700px) {
+  nav.tabs { display: none !important; }
+  .nav-dd.on { display: block; }
+}
